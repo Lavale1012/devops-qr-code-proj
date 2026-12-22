@@ -86,3 +86,13 @@ variable "qr_bucket_name" {
   description = "Globally unique name of the S3 bucket for generated QR codes"
   type        = string
 }
+
+variable "cluster_admins" {
+  description = "IAM users and roles with full access to the cluster, as name = ARN"
+  type        = map(string)
+}
+
+variable "cluster_viewers" {
+  description = "IAM users and roles that can read everything in the cluster, secrets included, as name = ARN"
+  type        = map(string)
+}

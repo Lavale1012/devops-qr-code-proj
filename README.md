@@ -1,57 +1,57 @@
 # QR Code Generator: CI/CD on AWS with GitHub Actions and Terraform
 
-[![Terraform-CI](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/terraform-ci.yml/badge.svg?branch=main)](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/terraform-ci.yml)
-[![API-CI](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/api-ci.yml/badge.svg?branch=main)](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/api-ci.yml)
-[![Frontend-CI](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/frontend-ci.yml/badge.svg?branch=main)](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/frontend-ci.yml)
+[![Terraform-CI-CD](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/terraform-ci-cd.yml/badge.svg?branch=main)](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/terraform-ci-cd.yml)
+[![API-CI-CD](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/api-ci-cd.yml/badge.svg?branch=main)](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/api-ci-cd.yml)
+[![Frontend-CI-CD](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/frontend-ci-cd.yml/badge.svg?branch=main)](https://github.com/Lavale1012/devops-qr-code-proj/actions/workflows/frontend-ci-cd.yml)
 
-A small web app that turns URLs into QR codes, used as the workload for a DevOps pipeline. Every pull request is linted, validated and planned against AWS, **with no AWS keys stored in GitHub**.
+A small web app that turns URLs into QR codes, used as the workload for a DevOps pipeline on AWS. Every pull request is linted, tested and planned against AWS, and approved merges go live, **with no AWS keys stored in GitHub**.
 
 ## Highlights
 
+- **Deployed on AWS:** the API runs on EKS behind a load balancer, and the front end is served from S3.
 - **Keyless AWS access:** GitHub Actions signs in through OIDC and gets short-lived credentials.
-- **Limited CI permissions:** pull requests get a read-only AWS role, apart from the Terraform state lock. A separate deploy role can only change the website's files.
-- **Approved deployments:** the front end goes live after a merge to `main` and a manual approval.
-- **Infrastructure as code:** Terraform defines the network, Kubernetes cluster, image registry, storage and IAM roles.
-- **Protected `main`:** changes need a pull request and a passing status check. Force pushes are blocked.
+- **Tested infrastructure:** 12 Terraform tests check the network, cluster, storage and bootstrap stack, using mocked providers so they need no AWS access.
+- **Least-privilege CI:** pull requests get a read-only AWS role, apart from the Terraform state lock. A separate deploy role can only change the website's files.
+- **Approved deployments:** changes to production wait for a manual approval after a merge to `main`.
+- **Protected `main`:** changes need a pull request and passing checks. Force pushes are blocked.
 
-**Tech stack:** GitHub Actions · Terraform · TFLint · AWS (EKS, ECR, S3, IAM, VPC) · Kubernetes · Docker · Python/FastAPI · Next.js
+**Tech stack:** GitHub Actions · Terraform · TFLint · AWS (EKS, ECR, S3, IAM, VPC) · Kubernetes · Helm · Docker · Python/FastAPI · Next.js
 
 ## The pipeline
 
-Three workflows run on every pull request to `main`, and again after each merge. After a merge, the front-end workflow also deploys.
+Three workflows run on every pull request to `main`, and again after each merge. After a merge, the infrastructure and front-end workflows also deploy, once approved.
 
 ```mermaid
 flowchart LR
-    PR[Pull request] --> F[Format]
-    PR --> L[Lint]
-    PR --> V[Validate]
-    F --> P[Plan]
-    L --> P
-    V --> P
+    PR[Pull request] --> C[Format, lint, validate, test]
+    C --> P[Plan]
     P <-->|OIDC, read-only role| AWS[(AWS)]
+    P -->|main only| AI{Approval} --> AP[Terraform apply]
     PR --> AL[API: Ruff, pytest] --> AD[API: Docker build]
     PR --> FC[Front end: ESLint, build, Docker]
-    FC -->|main only| PF[Preflight] --> AP{Approval} --> D[Deploy to S3]
+    FC -->|main only| PF[Preflight] --> AF{Approval} --> D[Deploy to S3]
 ```
 
-### Infrastructure: [`terraform-ci.yml`](.github/workflows/terraform-ci.yml)
+### Infrastructure: [`terraform-ci-cd.yml`](.github/workflows/terraform-ci-cd.yml)
 
-| Job | What it does | What it catches |
+| Job | Runs on | What it does |
 | --- | --- | --- |
-| `format` | `terraform fmt -check` | Inconsistent formatting |
-| `lint` | TFLint | Suspicious or unused code |
-| `validate` | `terraform validate` | Broken configuration, without needing AWS access |
-| `plan` | `terraform plan` against the remote state | Unexpected changes to real infrastructure |
+| `format` | Every change | Checks formatting with `terraform fmt` |
+| `lint` | Every change | Finds suspicious or unused code with TFLint |
+| `validate` | Every change | Catches broken configuration without needing AWS access |
+| `test` | Every change | Runs the Terraform tests for both stacks against mocked providers |
+| `plan` | Every change | Compares the code with the real infrastructure and posts the plan on the pull request |
+| `deploy` | `main` only, after approval | Runs `terraform apply` |
 
-The first three jobs run in parallel. `plan` starts only if all three pass, so code that fails a basic check never reaches AWS.
+The first four jobs run in parallel. `plan` starts only if all of them pass, so code that fails a basic check never reaches AWS.
 
-### API: [`api-ci.yml`](.github/workflows/api-ci.yml)
+### API: [`api-ci-cd.yml`](.github/workflows/api-ci-cd.yml)
 
 - **Ruff** catches syntax errors, undefined names and unused code.
 - **pytest** runs the API tests with the S3 upload replaced, so they need no AWS access.
 - **Docker** builds the image, starts it and checks `/health`.
 
-### Front end: [`frontend-ci.yml`](.github/workflows/frontend-ci.yml)
+### Front end: [`frontend-ci-cd.yml`](.github/workflows/frontend-ci-cd.yml)
 
 | Job | Runs on | What it does |
 | --- | --- | --- |
@@ -61,15 +61,16 @@ The first three jobs run in parallel. `plan` starts only if all three pass, so c
 | `preflight` | `main` only | Checks that the website bucket exists and the API is healthy |
 | `deploy` | `main` only, after approval | Builds with the live API address, uploads to S3 and checks the site |
 
-If the infrastructure is down, `preflight` leaves a notice and the deployment is skipped. To deploy once it is back, open **Actions → Frontend-CI → Run workflow**.
+If the infrastructure is down, `preflight` leaves a notice and the deployment is skipped. To deploy once it is back, open **Actions → Frontend-CI-CD → Run workflow**.
 
 ## Design decisions
 
 | Decision | Why |
 | --- | --- |
-| OIDC instead of access keys | There is no long-lived secret to leak or rotate. Only workflows in this repository can use the role. |
+| OIDC instead of access keys | There is no long-lived secret to leak or rotate. Only workflows in this repository can use the roles. |
 | Read-only role for `plan` | A pull request can preview infrastructure changes but cannot make them. |
-| Deploy role tied to the `production` environment | Only an approved job can change the live site, and it can touch nothing else. |
+| Separate approval environments | Infrastructure changes and website releases are approved separately, and each deploy role works only in its own environment. |
+| Terraform tests with mocked providers | Tests run in seconds on every pull request, cost nothing and need no credentials. |
 | Remote state in S3 | State is versioned, encrypted and locked, so runs cannot overwrite each other. |
 | Separate [`bootstrap`](infra/bootstrap) stack | The state bucket and CI roles survive when the main stack is destroyed. |
 | IAM role for the API pods | Pods upload QR codes without access keys, and can write only to the QR code folder. |
@@ -84,10 +85,12 @@ flowchart LR
     ECR[ECR image registry] --> API
 ```
 
+Terraform also uses Helm to install the AWS Load Balancer Controller, which creates the load balancer for the API.
+
 | Path | Contents |
 | --- | --- |
 | [`.github/workflows`](.github/workflows) | CI and deployment pipelines |
-| [`infra`](infra) | Terraform for AWS |
+| [`infra`](infra) | Terraform for AWS, with tests in [`infra/tests`](infra/tests) |
 | [`infra/bootstrap`](infra/bootstrap) | One-time setup: state bucket and CI roles |
 | [`k8s`](k8s) | Kubernetes manifests for the API |
 | [`api`](api), [`front-end-nextjs`](front-end-nextjs) | Application code and Dockerfiles |
@@ -95,27 +98,27 @@ flowchart LR
 
 ## Status and next steps
 
-Continuous integration is in place, and the front end has a deployment pipeline. The API is still deployed by hand, and automating that is the next milestone.
+The front end deploys through the pipeline. Automated `terraform apply` is in progress, and the API is still deployed to EKS by hand.
 
-- [x] Format, lint, validate and plan jobs for Terraform
+- [x] Format, lint, validate, test and plan jobs for Terraform
 - [x] Keyless AWS authentication from GitHub Actions
-- [x] Lint, test and Docker checks for the API
-- [x] Lint, build and Docker checks for the front end
+- [x] Lint, test and Docker checks for the API and front end
 - [x] Front-end deployment to S3, with manual approval
+- [ ] Apply Terraform after merge, with manual approval (workflow written, AWS role next)
 - [ ] Build the API image and push it to ECR
-- [ ] Apply Terraform after merge, with manual approval
-- [ ] Deploy the API to EKS automatically
-- [ ] Add monitoring
+- [ ] Package the API as a Helm chart and deploy it to EKS automatically
+- [ ] Monitor the API with Prometheus, with alerts for failures
 
 ## Run it yourself
 
-**Run the infrastructure checks** (needs Terraform and TFLint, but no AWS account):
+**Run the infrastructure checks and tests** (needs Terraform and TFLint, but no AWS account):
 
 ```bash
 cd infra
 terraform fmt -check -recursive
 tflint --init && tflint
 terraform init -backend=false && terraform validate
+terraform test
 ```
 
 **Start the app** (needs Docker):
@@ -128,7 +131,7 @@ The site runs at `http://localhost:3000` and the API health check at `http://loc
 
 ## Credits
 
-The original application is by [Rishab Kumar](https://github.com/rishabkumar7/devops-qr-code), from the DevOps Capstone Project. The CI/CD pipeline, Terraform, Kubernetes manifests and container setup in this fork are by [Lavale1012](https://github.com/Lavale1012).
+The original application is by [Rishab Kumar](https://github.com/rishabkumar7/devops-qr-code), from the DevOps Capstone Project. The CI/CD pipeline, Terraform, tests, Kubernetes manifests and container setup in this fork are by [Lavale1012](https://github.com/Lavale1012).
 
 ## License
 
