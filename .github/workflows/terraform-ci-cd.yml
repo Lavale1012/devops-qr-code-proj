@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
 defaults:
   run:
     working-directory: infra
@@ -99,6 +103,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # lets the job request a login token from GitHub
+      pull-requests: write # lets the job comment the plan on the pull request
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -118,4 +123,59 @@ jobs:
         run: terraform init -backend-config=backend.hcl
 
       - name: Terraform plan
-        run: terraform plan
+        id: plan
+        continue-on-error: true # so the comment is still posted when plan fails
+        shell: bash # makes a failed plan fail the step, despite the pipe
+        run: terraform plan -no-color 2>&1 | tee plan.txt
+
+      - name: Comment plan on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v9
+        env:
+          OUTCOME: ${{ steps.plan.outcome }}
+        with:
+          script: |
+            const fs = require('fs');
+            // Comments are limited to 65,536 characters; the end has the summary
+            const plan = fs.readFileSync('infra/plan.txt', 'utf8').slice(-60000);
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `#### Terraform plan: ${process.env.OUTCOME}\n<details><summary>Show plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>`
+            });
+
+      - name: Fail if plan failed
+        if: steps.plan.outcome == 'failure'
+        run: exit 1
+
+  deploy:
+    name: deploy
+    needs: [plan] # plan already waits for the other checks
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # creating an EKS cluster is slow
+    environment: production-infra # waits for your approval
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_INFRA_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.14.6
+
+      - name: Terraform init
+        run: terraform init -backend-config=backend.hcl
+
+      - name: Terraform apply
+        run: terraform apply -auto-approve

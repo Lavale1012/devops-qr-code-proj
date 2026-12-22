@@ -26,6 +26,11 @@ override_data {
   values = { account_id = "997229934832" }
 }
 
+override_data {
+  target = module.github_infra_role.data.aws_caller_identity.current[0]
+  values = { account_id = "997229934832" }
+}
+
 # AWS only assigns the ARN on creation, and the bucket policy is built from it
 override_resource {
   target          = module.state_bucket.aws_s3_bucket.this[0]
@@ -87,7 +92,7 @@ run "role_names_are_fixed" {
   command = plan
 
   assert {
-    condition     = module.github_plan_role.name == "qr-code-github-plan" && module.github_deploy_role.name == "qr-code-github-deploy"
+    condition     = module.github_plan_role.name == "qr-code-github-plan" && module.github_deploy_role.name == "qr-code-github-deploy" && module.github_infra_role.name == "qr-code-github-infra"
     error_message = "The role names must not change: their ARNs are saved in GitHub's variables."
   }
 }

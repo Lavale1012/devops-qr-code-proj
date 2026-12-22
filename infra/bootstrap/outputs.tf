@@ -11,3 +11,8 @@ output "github_deploy_role_arn" {
   description = "Put this in the AWS_DEPLOY_ROLE_ARN variable of the production environment in GitHub"
   value       = module.github_deploy_role.arn
 }
+
+output "github_infra_role_arn" {
+  description = "Put this in the AWS_INFRA_ROLE_ARN variable of the production-infra environment in GitHub"
+  value       = module.github_infra_role.arn
+}

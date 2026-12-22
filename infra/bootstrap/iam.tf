@@ -69,3 +69,50 @@ module "github_deploy_role" {
     Purpose   = "github-actions"
   }
 }
+
+# Lets the Terraform pipeline create and change the main stack in infra/.
+module "github_infra_role" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role"
+  version = "~> 6.0"
+
+  name            = "qr-code-github-infra"
+  use_name_prefix = false
+
+  # Only jobs in the "production-infra" environment can use this role. Those
+  # only run from main, and wait for approval.
+  enable_github_oidc = true
+  oidc_subjects      = ["${var.github_repo}:environment:production-infra"]
+
+  # The stack creates a network, a cluster and IAM roles. A role that can create
+  # IAM roles can give itself any permission, so it is an admin in practice, and
+  # the approval step is what protects it.
+  policies = {
+    AdministratorAccess = "arn:aws:iam::aws:policy/AdministratorAccess"
+  }
+
+  # Guard rails: it can't change the pipeline's own roles or GitHub login, or
+  # weaken or delete the state bucket.
+  create_inline_policy = true
+  inline_policy_permissions = {
+    ProtectCiRoles = {
+      effect    = "Deny"
+      actions   = ["iam:*"]
+      resources = ["arn:aws:iam::*:role/qr-code-github-*"]
+    }
+    ProtectGithubLogin = {
+      effect    = "Deny"
+      actions   = ["iam:DeleteOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider"]
+      resources = ["arn:aws:iam::*:oidc-provider/token.actions.githubusercontent.com"]
+    }
+    ProtectStateBucket = {
+      effect    = "Deny"
+      actions   = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketPolicy", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration"]
+      resources = [module.state_bucket.s3_bucket_arn]
+    }
+  }
+
+  tags = {
+    Terraform = "true"
+    Purpose   = "github-actions"
+  }
+}

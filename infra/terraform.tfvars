@@ -22,3 +22,12 @@ tags = {}
 frontend_bucket_name = "qr-code-frontend-997229934832"
 qr_bucket_name       = "qr-code-images-997229934832"
 api_repository_name  = "qr-code-api"
+
+# Who can use the cluster. Each ARN must exist before the cluster is created.
+cluster_admins = {
+  you          = "arn:aws:iam::997229934832:user/lavale1012"
+  github_infra = "arn:aws:iam::997229934832:role/qr-code-github-infra" # applies Terraform, installs Helm charts
+}
+cluster_viewers = {
+  github_plan = "arn:aws:iam::997229934832:role/qr-code-github-plan" # plan reads the Helm releases
+}

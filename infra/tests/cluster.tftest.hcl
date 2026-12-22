@@ -54,6 +54,38 @@ run "whole_stack_plans" {
   }
 }
 
+run "the_right_people_can_use_the_cluster" {
+  command = plan
+
+  assert {
+    condition     = contains(values(var.cluster_admins), "arn:aws:iam::997229934832:role/qr-code-github-infra")
+    error_message = "The infrastructure pipeline's role must be a cluster admin, or it can't install Helm charts."
+  }
+
+  assert {
+    condition     = contains(values(var.cluster_viewers), "arn:aws:iam::997229934832:role/qr-code-github-plan")
+    error_message = "The plan role must be able to read the cluster, or plan fails while the cluster is running."
+  }
+
+  assert {
+    condition     = length(setintersection(values(var.cluster_admins), values(var.cluster_viewers))) == 0
+    error_message = "Nobody should be both an admin and a viewer."
+  }
+
+  assert {
+    condition     = toset(keys(module.eks.access_entries)) == setunion(keys(var.cluster_admins), keys(var.cluster_viewers))
+    error_message = "Every admin and viewer, and nobody else, needs an access entry."
+  }
+
+  assert {
+    condition = alltrue(concat(
+      [for name in keys(var.cluster_admins) : module.eks.access_policy_associations["${name}_admin"].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"],
+      [for name in keys(var.cluster_viewers) : module.eks.access_policy_associations["${name}_view"].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"],
+    )) && length(module.eks.access_policy_associations) == length(var.cluster_admins) + length(var.cluster_viewers)
+    error_message = "Admins must get AmazonEKSClusterAdminPolicy, viewers AmazonEKSAdminViewPolicy, and nothing else."
+  }
+}
+
 run "node_counts_make_sense" {
   command = plan
 

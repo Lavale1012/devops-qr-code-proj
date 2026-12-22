@@ -5,9 +5,36 @@ module "eks" {
   name               = var.cluster_name
   kubernetes_version = var.kubernetes_version
 
-  # Lets you reach the cluster from your laptop and makes you an admin
-  endpoint_public_access                   = true
-  enable_cluster_creator_admin_permissions = true
+  # Lets you reach the cluster from your laptop
+  endpoint_public_access = true
+
+  # Who can use the cluster is listed in terraform.tfvars, rather than "whoever
+  # created it", so access is the same whether you or the pipeline runs Terraform
+  enable_cluster_creator_admin_permissions = false
+  access_entries = merge(
+    {
+      for name, arn in var.cluster_admins : name => {
+        principal_arn = arn
+        policy_associations = {
+          admin = {
+            policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+            access_scope = { type = "cluster" }
+          }
+        }
+      }
+    },
+    {
+      for name, arn in var.cluster_viewers : name => {
+        principal_arn = arn
+        policy_associations = {
+          view = {
+            policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"
+            access_scope = { type = "cluster" }
+          }
+        }
+      }
+    }
+  )
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.private_subnets # worker nodes go in the private subnets
