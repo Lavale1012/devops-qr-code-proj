@@ -80,8 +80,17 @@ jobs:
         with:
           terraform_version: 1.14.6
 
+      - name: Terraform init
+        run: terraform init -backend=false
+
       - name: Terraform test
         run: terraform test
+
+      - name: Test bootstrap
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -backend=false
+          terraform test
   plan:
     name: plan
     needs: [format, lint, validate, test]
